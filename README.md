@@ -70,15 +70,14 @@ checks are documented in [docs/AZURE_DEPLOYMENT.md](docs/AZURE_DEPLOYMENT.md).
 
 ## Live deployment
 
-Static website endpoint (provisioned; UI files are published by the main-branch
-deploy job after `AZURE_DEPLOY_ENABLED=true`):
-
 - Static UI: https://ndjandjgavaieu2024ui.z50.web.core.windows.net/
-- Habits API: pending first successful CD run
-- Insights API: pending first successful CD run
+- Habits API: https://ndjandjgava-ieu2024-habits.mangohill-d265defe.belgiumcentral.azurecontainerapps.io
+- Insights API: https://ndjandjgava-ieu2024-insights.mangohill-d265defe.belgiumcentral.azurecontainerapps.io
 
-After CD succeeds, replace the API lines with the Container Apps HTTPS URLs from
-the workflow summary and confirm both `/health` endpoints return 200.
+Successful CD run: https://github.com/NikitaDjandjgava/Devops_Habit_Tracker/actions/runs/47855880994
+
+Both `/health` endpoints returned `status`/`db` ok for commit
+`f4c179129c943f4d5f54605abfa0985fccb5865f` after that deployment.
 
 The current implementation status and outstanding evidence are tracked in
 [REPORT.md](REPORT.md). Design decisions are in [ADR.md](ADR.md).
