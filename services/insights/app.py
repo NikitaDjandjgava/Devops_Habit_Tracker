@@ -5,7 +5,7 @@ import os
 import time
 from datetime import date, timedelta
 from pathlib import Path
-from typing import TypedDict, TypeGuard
+from typing import Any, TypedDict, TypeGuard, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import urlopen
@@ -54,7 +54,12 @@ def connect_database() -> pymssql.Connection:
     encryption = query.get("encrypt", ["true"])[0].lower()
     if server and server.endswith(".database.windows.net") and username:
         username = f"{username}@{server.split('.')[0]}"
-    return pymssql.connect(
+    if not server:
+        raise RuntimeError("DATABASE_URL must include a server host")
+    if not username:
+        raise RuntimeError("DATABASE_URL must include a username")
+    # pymssql's published stubs disagree with the runtime connect() signature.
+    return cast(Any, pymssql.connect)(
         server=server,
         port=parsed.port or 1433,
         user=username,
@@ -63,6 +68,11 @@ def connect_database() -> pymssql.Connection:
         login_timeout=int(query.get("login_timeout", ["5"])[0]),
         encryption="off" if encryption == "false" else "require",
     )
+
+
+def dict_rows(cursor: Any) -> list[dict[str, Any]]:
+    """Return as_dict cursor rows, tolerating stubs that allow None."""
+    return cast(list[dict[str, Any]], cursor.fetchall() or [])
 
 
 def get_database() -> pymssql.Connection:
@@ -115,7 +125,7 @@ def run_migrations() -> None:
         database.commit()
 
         cursor.execute("SELECT version FROM schema_migrations")
-        applied = {row[0] for row in cursor.fetchall()}
+        applied = {row[0] for row in (cursor.fetchall() or [])}
         migration_directory = Path(__file__).parent / "migrations"
         for migration_path in sorted(migration_directory.glob("*.sql")):
             version = migration_path.stem
@@ -269,7 +279,7 @@ def create_app() -> Flask:
             "WHERE habit_id = %s ORDER BY achieved_on, kind",
             (habit_id,),
         )
-        milestones = cursor.fetchall()
+        milestones = dict_rows(cursor)
         return jsonify(
             habit_id=habit_id,
             streak=streak,
@@ -291,7 +301,7 @@ def create_app() -> Flask:
             "WHERE habit_id = %s ORDER BY achieved_on, kind",
             (habit_id,),
         )
-        return jsonify(milestones=cursor.fetchall()), 200
+        return jsonify(milestones=dict_rows(cursor)), 200
 
     return app
 

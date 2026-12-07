@@ -4,6 +4,7 @@ import os
 import time
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
 import pymssql
@@ -14,7 +15,7 @@ from habits.schedule import current_scheduled_streak, due_reminders, parse_sched
 HABIT_COLORS = ("blue", "green", "teal", "purple", "orange", "red", "yellow", "gray")
 
 
-def parse_database_url(database_url: str) -> dict[str, object]:
+def parse_database_url(database_url: str) -> dict[str, Any]:
     """Parse the service database URL into pymssql connection settings."""
     parsed = urlparse(database_url)
     if parsed.scheme not in ("mssql", "sqlserver"):
@@ -25,6 +26,10 @@ def parse_database_url(database_url: str) -> dict[str, object]:
     encryption = query.get("encrypt", ["true"])[0].lower()
     if server and server.endswith(".database.windows.net") and username:
         username = f"{username}@{server.split('.')[0]}"
+    if not server:
+        raise RuntimeError("DATABASE_URL must include a server host")
+    if not username:
+        raise RuntimeError("DATABASE_URL must include a username")
     return {
         "server": server,
         "port": parsed.port or 1433,
@@ -39,7 +44,19 @@ def parse_database_url(database_url: str) -> dict[str, object]:
 def connect_database() -> pymssql.Connection:
     """Open a SQL Server connection using DATABASE_URL."""
     settings = parse_database_url(os.environ["DATABASE_URL"])
-    return pymssql.connect(**settings)
+    # pymssql's published stubs disagree with the runtime connect() signature.
+    return cast(Any, pymssql.connect)(**settings)
+
+
+def dict_rows(cursor: Any) -> list[dict[str, Any]]:
+    """Return as_dict cursor rows, tolerating stubs that allow None."""
+    return cast(list[dict[str, Any]], cursor.fetchall() or [])
+
+
+def dict_row(cursor: Any) -> dict[str, Any] | None:
+    """Return one as_dict cursor row."""
+    row = cursor.fetchone()
+    return cast(dict[str, Any] | None, row)
 
 
 def connect_database_with_retry() -> pymssql.Connection:
@@ -92,7 +109,7 @@ def run_migrations() -> None:
         database.commit()
 
         cursor.execute("SELECT version FROM schema_migrations")
-        applied = {row[0] for row in cursor.fetchall()}
+        applied = {row[0] for row in (cursor.fetchall() or [])}
         migration_directory = Path(__file__).parent / "migrations"
         for migration_path in sorted(migration_directory.glob("*.sql")):
             version = migration_path.stem
@@ -181,7 +198,7 @@ def create_app() -> Flask:
             "alert_type, alert_offset_minutes FROM habits ORDER BY id"
         )
         result = []
-        for row in cursor.fetchall():
+        for row in dict_rows(cursor):
             row["days_of_week"] = [int(day) for day in row["days_of_week"].split(",")]
             result.append(row)
         return jsonify(result)
@@ -222,7 +239,10 @@ def create_app() -> Flask:
                 schedule["alert_offset_minutes"],
             ),
         )
-        row = cursor.fetchone()
+        row = dict_row(cursor)
+        if row is None:
+            database.rollback()
+            return jsonify(error="failed to create habit"), 500
         color = HABIT_COLORS[row["id"] % len(HABIT_COLORS)]
         cursor.execute("UPDATE habits SET color = %s WHERE id = %s", (color, row["id"]))
         database.commit()
@@ -268,7 +288,7 @@ def create_app() -> Flask:
                 habit_id,
             ),
         )
-        row = cursor.fetchone()
+        row = dict_row(cursor)
         if row is None:
             database.rollback()
             return jsonify(error="habit not found"), 404
@@ -327,7 +347,7 @@ def create_app() -> Flask:
         """List seeded habit templates."""
         cursor = get_database().cursor(as_dict=True)
         cursor.execute("SELECT id, name, cadence FROM habit_templates ORDER BY id")
-        return jsonify(cursor.fetchall())
+        return jsonify(dict_rows(cursor))
 
     @app.post("/habits/from-template/<int:template_id>")
     def from_template(template_id: int) -> tuple[Response, int]:
@@ -337,7 +357,7 @@ def create_app() -> Flask:
             "SELECT id, name, cadence FROM habit_templates WHERE id = %s",
             (template_id,),
         )
-        template = cursor.fetchone()
+        template = dict_row(cursor)
         if template is None:
             return jsonify(error="template not found"), 404
         data = {"name": template["name"], "cadence": template["cadence"]}
@@ -362,7 +382,9 @@ def create_app() -> Flask:
                 schedule["alert_offset_minutes"],
             ),
         )
-        row = cursor.fetchone()
+        row = dict_row(cursor)
+        if row is None:
+            return jsonify(error="failed to create habit"), 500
         color = HABIT_COLORS[row["id"] % len(HABIT_COLORS)]
         cursor.execute("UPDATE habits SET color = %s WHERE id = %s", (color, row["id"]))
         get_database().commit()
@@ -384,7 +406,7 @@ def create_app() -> Flask:
             "SELECT id, days_of_week FROM habits WHERE id = %s",
             (habit_id,),
         )
-        habit = cursor.fetchone()
+        habit = dict_row(cursor)
         if habit is None:
             return jsonify(error="habit not found"), 404
         days = [int(day) for day in habit["days_of_week"].split(",")]
@@ -392,7 +414,7 @@ def create_app() -> Flask:
             "SELECT checked_on FROM checkins WHERE habit_id = %s ORDER BY checked_on",
             (habit_id,),
         )
-        checkins = [row["checked_on"] for row in cursor.fetchall()]
+        checkins = [row["checked_on"] for row in dict_rows(cursor)]
         checked_dates = [date.fromisoformat(value) for value in checkins]
         today = date.today()
         streak = current_scheduled_streak(checked_dates, days, today)
@@ -423,13 +445,13 @@ def create_app() -> Flask:
             "SELECT id, name, days_of_week, time_of_day, " "alert_offset_minutes FROM habits"
         )
         habits = []
-        for habit in cursor.fetchall():
+        for habit in dict_rows(cursor):
             habit["days_of_week"] = [int(day) for day in habit["days_of_week"].split(",")]
             cursor.execute(
                 "SELECT checked_on FROM checkins WHERE habit_id = %s",
                 (habit["id"],),
             )
-            habit["checkin_dates"] = [row["checked_on"] for row in cursor.fetchall()]
+            habit["checkin_dates"] = [row["checked_on"] for row in dict_rows(cursor)]
             habits.append(habit)
         return jsonify(due_reminders(habits, now))
 
