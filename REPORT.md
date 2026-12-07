@@ -45,7 +45,7 @@ Verified `/health` after deploy (both services):
 | Azure SQL + logins | Two serverless DBs; login isolation verified with sqlcmd | Done |
 | Container Apps + static UI | Deployed by Actions; CORS via `UI_ORIGIN` | Done |
 | CI/CD | SHA images to GHCR; OIDC; health gate | Done |
-| Partial failure | Designed 503 + tests; capture Compose screenshot before tag | Pending screenshot in report pack |
+| Partial failure | Compose: stop habits → insights `/health` still ok; `GET /insights/1/summary` → 503 `{"error":"habits service unavailable"}` | Done (optional UI screenshot still useful) |
 | Migration 002 on Azure | Code backfills color; staged 001→data→002 evidence | Still outstanding for full §4 credit |
 | ADR 6–10 | Present; ideally span 3 commit dates before tag | Check dates |
 | Professor Reader | Role on `rg-nikita` | Needs Object ID |
@@ -91,13 +91,25 @@ Main push     → build/push GHCR SHA tags
 - Habits: `habits`, `checkins`, `habit_templates`, `schema_migrations` (002 adds/backfills `color`).
 - Insights: `milestones`, `schema_migrations`. Cross-seam `habit_id` is logical only.
 
+## Partial-failure evidence (Compose, 2026-12-07)
+
+With `docker compose stop habits`:
+
+- `GET http://localhost:8002/health` → `{"db":"ok","status":"ok","version":"local"}`
+- `GET http://localhost:8002/insights/1/summary` → HTTP **503** body
+  `{"error":"habits service unavailable"}`
+- Habits own health was unreachable (connection closed), as expected.
+
+This matches ADR-6/ADR-9: timeout-bounded HTTP to habits and a designed 503, not a hang
+or stack trace. Optional: add a UI screenshot at `http://localhost:8080` with habits
+stopped showing the retry / unavailable message.
+
 ## Still required before tagging `submission`
 
-1. Partial-failure screenshot (`docker compose stop habits` or Azure equivalent).
-2. Staged Azure migration before/after evidence for 002, if full §4 credit is required.
-3. Professor Reader on `rg-nikita`.
-4. Confirm ADR 6–10 commit dates span three calendar days; add tiny ADR commits on later days if needed.
-5. Tag `submission` on the final main SHA and submit that SHA + repo URL + live URL.
+1. Staged Azure migration before/after evidence for 002, if full §4 credit is required.
+2. Professor Reader on `rg-nikita`.
+3. Confirm ADR 6–10 commit dates span three calendar days; add tiny ADR commits on later days if needed.
+4. Tag `submission` on the final main SHA and submit that SHA + repo URL + live URL.
 
 ## AI disclosure
 
