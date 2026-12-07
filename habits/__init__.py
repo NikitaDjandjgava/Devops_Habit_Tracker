@@ -1,1 +1,1 @@
-"""Habits domain: habits, check-ins, cadence streaks, and templates."""
+"""Habits-domain logic shared with the habits service."""

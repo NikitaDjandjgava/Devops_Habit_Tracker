@@ -1,1 +1,1 @@
-"""Insights domain: completion statistics and milestone records."""
+"""Insights-domain logic shared with the insights service."""

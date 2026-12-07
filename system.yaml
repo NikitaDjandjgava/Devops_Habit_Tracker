@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=./system.schema.json
+student: ndjandjgava.ieu2024
+prefix: ndjandjgava-ieu2024
+public_url: https://ndjandjgavaieu2024ui.z50.web.core.windows.net
+ui:
+  path: ui
+  storage_account: ndjandjgavaieu2024ui
+  calls: [habits, insights]
+azure:
+  resource_group: rg-nikita
+  container_apps_environment: ndjandjgava-ieu2024-env
+  sql_server: ndjandjgava-ieu2024-sql-belgiumcentral
+  registry: ghcr.io/nikitadjandjgava
+services:
+  habits:
+    description: Habits, check-ins, templates, and reminder schedule data.
+    path: services/habits
+    openapi: services/habits/openapi.yaml
+    port_default: 8000
+    health: /health
+    migrations: services/habits/migrations
+    env:
+      PORT:
+        default: 8000
+        description: Port the service listens on
+      DATABASE_URL:
+        secret: true
+        description: Connection string of the habits database
+      UI_ORIGIN:
+        default: http://localhost:8080
+        description: Allowed browser origin for CORS
+      GIT_SHA:
+        default: local
+        description: Deployed commit SHA returned by /health
+    calls: []
+    azure:
+      container_app: ndjandjgava-ieu2024-habits
+      sql_database: ndjandjgava-ieu2024-habits-db
+  insights:
+    description: Milestones and weekly habit summaries.
+    path: services/insights
+    openapi: services/insights/openapi.yaml
+    port_default: 8000
+    health: /health
+    migrations: services/insights/migrations
+    env:
+      PORT:
+        default: 8000
+        description: Port the service listens on
+      DATABASE_URL:
+        secret: true
+        description: Connection string of the insights database
+      HABITS_URL:
+        default: http://habits:8000
+        description: Base URL of the habits service
+      HABITS_TIMEOUT_S:
+        default: 5
+        description: Timeout in seconds for calls to habits
+      UI_ORIGIN:
+        default: http://localhost:8080
+        description: Allowed browser origin for CORS
+      GIT_SHA:
+        default: local
+        description: Deployed commit SHA returned by /health
+    calls:
+      - service: habits
+        url_env: HABITS_URL
+        endpoints: ["GET /habits/{habit_id}/public"]
+        timeout_s: 5
+        on_failure: Insights endpoints that need habit data return 503 JSON with error habits service unavailable.
+    azure:
+      container_app: ndjandjgava-ieu2024-insights
+      sql_database: ndjandjgava-ieu2024-insights-db

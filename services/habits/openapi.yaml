@@ -1,0 +1,361 @@
+openapi: 3.0.3
+info:
+  title: Habits Service
+  version: "1.0.0"
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: Service and database are healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /habits:
+    get:
+      responses:
+        "200":
+          description: Habits
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Habit"
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HabitInput"
+      responses:
+        "201":
+          description: Habit created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Habit"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /habits/templates:
+    get:
+      responses:
+        "200":
+          description: Available habit templates
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Template"
+  /habits/from-template/{template_id}:
+    post:
+      parameters:
+        - name: template_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "201":
+          description: Habit created from template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Habit"
+        "404":
+          description: Template not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Invalid template configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /habits/{habit_id}:
+    put:
+      parameters:
+        - name: habit_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HabitInput"
+      responses:
+        "200":
+          description: Habit updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Habit"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Habit not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      parameters:
+        - name: habit_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Habit deleted
+        "404":
+          description: Habit not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /habits/{habit_id}/checkins:
+    post:
+      parameters:
+        - name: habit_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckinInput"
+      responses:
+        "201":
+          description: Check-in recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Checkin"
+        "400":
+          description: Invalid date or request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Habit not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /habits/{habit_id}/public:
+    get:
+      parameters:
+        - name: habit_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Minimal data consumed by the insights service
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicHabit"
+        "404":
+          description: Habit not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /habits/reminders:
+    get:
+      parameters:
+        - name: now
+          in: query
+          required: false
+          description: Optional browser-local time for reminder matching.
+          schema:
+            type: string
+            pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$"
+      responses:
+        "200":
+          description: Reminders due now for scheduled habits
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Reminder"
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    Health:
+      type: object
+      required: [status, db, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        db:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+    Habit:
+      type: object
+      required:
+        - id
+        - name
+        - cadence
+        - color
+        - days_of_week
+        - time_of_day
+        - alert_type
+        - alert_offset_minutes
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        cadence:
+          type: string
+          enum: [daily, weekly]
+        color:
+          type: string
+          enum: [blue, green, teal, purple, orange, red, yellow, gray]
+        days_of_week:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        time_of_day:
+          type: string
+          pattern: "^\\d{2}:\\d{2}$"
+        alert_type:
+          type: string
+        alert_offset_minutes:
+          type: integer
+    HabitInput:
+      type: object
+      required: [name, days_of_week, time_of_day, alert_type]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        days_of_week:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        time_of_day:
+          type: string
+          pattern: "^\\d{2}:\\d{2}$"
+        alert_type:
+          type: string
+          enum: [at_time, 15_before, custom]
+        alert_amount:
+          type: integer
+          minimum: 1
+        alert_unit:
+          type: string
+          enum: [minutes, hours]
+    Template:
+      type: object
+      required: [id, name, cadence]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        cadence:
+          type: string
+          enum: [daily, weekly]
+    Checkin:
+      type: object
+      required: [habit_id, date]
+      properties:
+        habit_id:
+          type: integer
+        date:
+          type: string
+          format: date
+    CheckinInput:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+    PublicHabit:
+      type: object
+      required: [habit_id, exists, scheduled_weekdays, checkin_dates, streak]
+      properties:
+        habit_id:
+          type: integer
+        exists:
+          type: boolean
+        scheduled_weekdays:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        checkin_dates:
+          type: array
+          items:
+            type: string
+            format: date
+        streak:
+          type: integer
+    Reminder:
+      type: object
+      required: [id, name, time, date]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        time:
+          type: string
+          pattern: "^\\d{2}:\\d{2}$"
+        date:
+          type: string
+          format: date
