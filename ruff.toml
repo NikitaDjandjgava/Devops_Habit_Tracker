@@ -12,3 +12,4 @@ indent-style = "space"
 # The container contract requires app.py to bind to all interfaces.
 "app.py" = ["S104"]
 "tests/*.py" = ["D", "S101"]
+"**/tests/*.py" = ["D", "S101"]
