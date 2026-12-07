@@ -1,4 +1,4 @@
-name: CI and container images
+name: CI, images, and Azure deployment
 
 on:
   push:
@@ -24,13 +24,13 @@ jobs:
           python -m pip install -r services/insights/requirements-dev.txt
           python -m pip install openapi-spec-validator check-jsonschema pyyaml
       - name: Run baseline tests
-        run: pytest --cov=habits.schedule --cov=insights.stats --cov-report=term-missing --cov-fail-under=70
+        run: pytest --cov --cov-report=term-missing --cov-fail-under=70
       - name: Run ruff
         run: ruff check .
       - name: Run formatter check
         run: ruff format --check .
       - name: Run mypy
-        run: mypy .
+        run: mypy
       - name: Validate system schema
         run: check-jsonschema --schemafile system.schema.json system.yaml
       - name: Validate OpenAPI documents
@@ -41,12 +41,22 @@ jobs:
   images:
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      habits_image: ${{ steps.image_names.outputs.habits }}
+      insights_image: ${{ steps.image_names.outputs.insights }}
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - name: Set lowercase image names
+        id: image_names
+        shell: bash
+        run: |
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "habits=ghcr.io/$owner/devops-habit-tracker-habits:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "insights=ghcr.io/$owner/devops-habit-tracker-insights:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
@@ -60,7 +70,9 @@ jobs:
           context: .
           file: ./services/habits/Dockerfile
           push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/${{ github.repository_owner }}/devops-habit-tracker-habits:${{ github.sha }}
+          tags: ${{ steps.image_names.outputs.habits }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Build insights image
@@ -69,6 +81,148 @@ jobs:
           context: .
           file: ./services/insights/Dockerfile
           push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/${{ github.repository_owner }}/devops-habit-tracker-insights:${{ github.sha }}
+          tags: ${{ steps.image_names.outputs.insights }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    needs: [test, images]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RESOURCE_GROUP: rg-nikita
+      SQL_SERVER: ndjandjgava-ieu2024-sql-belgiumcentral
+      HABITS_DATABASE: ndjandjgava-ieu2024-habits-db
+      INSIGHTS_DATABASE: ndjandjgava-ieu2024-insights-db
+      HABITS_APP: ndjandjgava-ieu2024-habits
+      INSIGHTS_APP: ndjandjgava-ieu2024-insights
+      STORAGE_ACCOUNT: ndjandjgavaieu2024ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy habits service
+        env:
+          DATABASE_PASSWORD: ${{ secrets.HABITS_DB_PASSWORD }}
+          IMAGE: ${{ needs.images.outputs.habits_image }}
+        shell: bash
+        run: |
+          SQL_SERVER_FQDN="$SQL_SERVER.database.windows.net"
+          UI_ORIGIN="$(az storage account show \
+            --name "$STORAGE_ACCOUNT" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query primaryEndpoints.web -o tsv)"
+          UI_ORIGIN="${UI_ORIGIN%/}"
+          DATABASE_URL="$(python -c 'import os; from urllib.parse import quote; print("mssql://habits_login:" + quote(os.environ["DATABASE_PASSWORD"], safe="") + "@" + os.environ["SQL_SERVER_FQDN"] + ":1433/" + os.environ["HABITS_DATABASE"] + "?login_timeout=5&encrypt=true")')"
+          echo "::add-mask::$DATABASE_URL"
+          az containerapp secret set \
+            --name "$HABITS_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secrets "database-url=$DATABASE_URL"
+          az containerapp ingress enable \
+            --name "$HABITS_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --type external \
+            --target-port 8000
+          az containerapp update \
+            --name "$HABITS_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --image "$IMAGE" \
+            --min-replicas 0 \
+            --max-replicas 1 \
+            --set-env-vars \
+              "DATABASE_URL=secretref:database-url" \
+              "PORT=8000" \
+              "UI_ORIGIN=$UI_ORIGIN" \
+              "GIT_SHA=$GITHUB_SHA"
+          HABITS_FQDN="$(az containerapp show \
+            --name "$HABITS_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query properties.configuration.ingress.fqdn -o tsv)"
+          echo "HABITS_URL=https://$HABITS_FQDN" >> "$GITHUB_ENV"
+          echo "UI_ORIGIN=$UI_ORIGIN" >> "$GITHUB_ENV"
+          echo "SQL_SERVER_FQDN=$SQL_SERVER_FQDN" >> "$GITHUB_ENV"
+      - name: Deploy insights service
+        env:
+          DATABASE_PASSWORD: ${{ secrets.INSIGHTS_DB_PASSWORD }}
+          IMAGE: ${{ needs.images.outputs.insights_image }}
+        shell: bash
+        run: |
+          DATABASE_URL="$(python -c 'import os; from urllib.parse import quote; print("mssql://insights_login:" + quote(os.environ["DATABASE_PASSWORD"], safe="") + "@" + os.environ["SQL_SERVER_FQDN"] + ":1433/" + os.environ["INSIGHTS_DATABASE"] + "?login_timeout=5&encrypt=true")')"
+          echo "::add-mask::$DATABASE_URL"
+          az containerapp secret set \
+            --name "$INSIGHTS_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secrets "database-url=$DATABASE_URL"
+          az containerapp ingress enable \
+            --name "$INSIGHTS_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --type external \
+            --target-port 8000
+          az containerapp update \
+            --name "$INSIGHTS_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --image "$IMAGE" \
+            --min-replicas 0 \
+            --max-replicas 1 \
+            --set-env-vars \
+              "DATABASE_URL=secretref:database-url" \
+              "HABITS_URL=$HABITS_URL" \
+              "HABITS_TIMEOUT_S=5" \
+              "PORT=8000" \
+              "UI_ORIGIN=$UI_ORIGIN" \
+              "GIT_SHA=$GITHUB_SHA"
+          INSIGHTS_FQDN="$(az containerapp show \
+            --name "$INSIGHTS_APP" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query properties.configuration.ingress.fqdn -o tsv)"
+          echo "INSIGHTS_URL=https://$INSIGHTS_FQDN" >> "$GITHUB_ENV"
+      - name: Publish static UI
+        shell: bash
+        run: |
+          printf 'window.APP_CONFIG = { habitsUrl: "%s", insightsUrl: "%s" };\n' \
+            "$HABITS_URL" "$INSIGHTS_URL" > ui/config.js
+          STORAGE_KEY="$(az storage account keys list \
+            --account-name "$STORAGE_ACCOUNT" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query '[0].value' -o tsv)"
+          echo "::add-mask::$STORAGE_KEY"
+          az storage blob upload-batch \
+            --account-name "$STORAGE_ACCOUNT" \
+            --account-key "$STORAGE_KEY" \
+            --destination '$web' \
+            --source ui \
+            --overwrite
+      - name: Check both services become healthy
+        shell: bash
+        run: |
+          wait_for_health() {
+            local url="$1"
+            for attempt in $(seq 1 36); do
+              status="$(curl --silent --output /dev/null --write-out '%{http_code}' "$url" || true)"
+              if [ "$status" = "200" ]; then
+                echo "$url is healthy"
+                return 0
+              fi
+              sleep 10
+            done
+            echo "$url did not become healthy"
+            return 1
+          }
+          wait_for_health "$HABITS_URL/health"
+          wait_for_health "$INSIGHTS_URL/health"
+          {
+            echo "## Azure deployment"
+            echo "- Static UI: $UI_ORIGIN"
+            echo "- Habits API: $HABITS_URL"
+            echo "- Insights API: $INSIGHTS_URL"
+            echo "- Commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
