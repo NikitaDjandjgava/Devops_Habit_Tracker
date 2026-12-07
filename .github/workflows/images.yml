@@ -115,7 +115,7 @@ jobs:
           IMAGE: ${{ needs.images.outputs.habits_image }}
         shell: bash
         run: |
-          SQL_SERVER_FQDN="$SQL_SERVER.database.windows.net"
+          export SQL_SERVER_FQDN="$SQL_SERVER.database.windows.net"
           UI_ORIGIN="$(az storage account show \
             --name "$STORAGE_ACCOUNT" \
             --resource-group "$RESOURCE_GROUP" \
@@ -156,6 +156,7 @@ jobs:
           IMAGE: ${{ needs.images.outputs.insights_image }}
         shell: bash
         run: |
+          export SQL_SERVER_FQDN="${SQL_SERVER_FQDN:-$SQL_SERVER.database.windows.net}"
           DATABASE_URL="$(python -c 'import os; from urllib.parse import quote; print("mssql://insights_login:" + quote(os.environ["DATABASE_PASSWORD"], safe="") + "@" + os.environ["SQL_SERVER_FQDN"] + ":1433/" + os.environ["INSIGHTS_DATABASE"] + "?login_timeout=5&encrypt=true")')"
           echo "::add-mask::$DATABASE_URL"
           az containerapp secret set \
