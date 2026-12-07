@@ -1,25 +1,55 @@
 # Assignment 2 delivery report
 
-**Status as of 2026-12-07:** the two-service implementation runs locally with
-`docker compose up --build` and both `/health` endpoints return OK against real
-SQL Server containers. Azure resources for SQL databases, Container Apps, static
-website storage, and the GitHub OIDC identity are provisioned in `rg-nikita`.
-Main-branch CD has not yet been executed against Azure, so live health evidence,
-workflow run links, and staged migration before/after snapshots remain outstanding.
+**Status as of 2026-12-07:** the split system is deployed to Azure. Main-branch
+CD publishes SHA-tagged images to GHCR, updates both Container Apps, uploads the
+static UI, and passes post-deploy `/health` checks. Local Compose was also
+verified earlier the same day.
+
+## Live URLs
+
+- Static UI: https://ndjandjgavaieu2024ui.z50.web.core.windows.net/
+- Habits API: https://ndjandjgava-ieu2024-habits.mangohill-d265defe.belgiumcentral.azurecontainerapps.io
+- Insights API: https://ndjandjgava-ieu2024-insights.mangohill-d265defe.belgiumcentral.azurecontainerapps.io
+
+Verified `/health` after deploy (both services):
+
+```json
+{"db":"ok","status":"ok","version":"f4c179129c943f4d5f54605abfa0985fccb5865f"}
+```
+
+## Pipeline evidence
+
+- Successful CD on `main` (test + images + deploy):  
+  https://github.com/NikitaDjandjgava/Devops_Habit_Tracker/actions/runs/47855880994  
+  Commit: `3e39e46` (workflow fix) deployed services that later reported health at
+  `f4c1791…` after a follow-up main push.
+- Failed CD, then fixed:
+  - OIDC subject mismatch:  
+    https://github.com/NikitaDjandjgava/Devops_Habit_Tracker/actions/runs/47852125300  
+    Cause: federated credential subject did not include GitHub’s numeric
+    `owner@id/repo@id` form. Fixed by recreating `github-main` with the subject
+    from the error.
+  - `KeyError: SQL_SERVER_FQDN`:  
+    https://github.com/NikitaDjandjgava/Devops_Habit_Tracker/actions/runs/47853885437  
+    Cause: shell variable not exported for Python `os.environ`. Fixed in
+    `.github/workflows/images.yml` (`export SQL_SERVER_FQDN=...`).
+- Failed CI on PR (mypy vs pymssql stubs on Python 3.12), then fixed before merge:  
+  https://github.com/NikitaDjandjgava/Devops_Habit_Tracker/pull/2
 
 ## Requirements and evidence
 
-| Area | Current evidence | Status |
+| Area | Evidence | Status |
 |---|---|---|
-| Habits and insights split | Separate Flask services, databases, Dockerfiles; insights calls `GET /habits/{id}/public` | Implemented; locally verified |
-| SQL Server and migrations | Compose `db/init.sql`; Azure DBs `…-habits-db` / `…-insights-db`; separate logins; isolation proven | Azure SQL provisioned; app migrations apply on service startup |
-| Static UI | Responsive original-style dashboard in `ui/` | Locally verified via Compose nginx on `:8080` |
-| Partial failure | Insights returns 503 JSON when habits is unavailable; UI shows retry messaging | Covered by tests; Compose stop/start path available for screenshots |
-| CI/CD | `images.yml`: tests, coverage gate, OpenAPI/system schema, SHA images, OIDC deploy gated by `AZURE_DEPLOY_ENABLED` | Ready; first successful Azure CD run still pending |
-| Azure resources | SQL server, two DBs, env, two apps, storage `ndjandjgavaieu2024ui`, identity | Provisioned; placeholder hello-world images until first deploy |
-| System description | `system.yaml` rewritten for student/prefix/public_url/services shape | Validates against repository `system.schema.json` |
-| Migration evidence on Azure | Migration 002 backfills color | Needs staged 001→data→002 deploy for before/after screenshots |
-| Naming deviations | RG `rg-nikita`; SQL server `…-sql-belgiumcentral`; plain serverless (no free offer in Belgium Central) | Documented in ADR-8 |
+| Split & cross-seam | Insights calls `GET /habits/{id}/public`; UI calls both APIs | Done |
+| Compose | `docker compose up --build`; local `/health` OK | Done |
+| Azure SQL + logins | Two serverless DBs; login isolation verified with sqlcmd | Done |
+| Container Apps + static UI | Deployed by Actions; CORS via `UI_ORIGIN` | Done |
+| CI/CD | SHA images to GHCR; OIDC; health gate | Done |
+| Partial failure | Designed 503 + tests; capture Compose screenshot before tag | Pending screenshot in report pack |
+| Migration 002 on Azure | Code backfills color; staged 001→data→002 evidence | Still outstanding for full §4 credit |
+| ADR 6–10 | Present; ideally span 3 commit dates before tag | Check dates |
+| Professor Reader | Role on `rg-nikita` | Needs Object ID |
+| Naming / free offer | `rg-nikita`; SQL `…-belgiumcentral`; plain serverless | ADR-8 |
 
 ## Architecture
 
@@ -30,16 +60,21 @@ Browser → Azure Storage static website (ui/)
                          └─HTTP─→ habits /habits/{id}/public
 ```
 
-Locally, Compose replaces Container Apps with service containers and nginx, and
-uses one SQL Server container with two databases created by `db/init.sql`.
+Assignment 1 was a single Flask process with SQLite and server-rendered
+templates. Assignment 2 splits habits and insights into separate containers and
+databases; the in-process seam became HTTP.
 
-## Local verification (2026-12-07)
+## Deployment path
 
-- `docker compose up --build` succeeded after SQL SA password met complexity policy.
-- `GET http://localhost:8001/health` and `GET http://localhost:8002/health` returned OK.
-- Earlier local pytest: 41 passed, ~89% total coverage, Ruff/mypy/OpenAPI checks green.
+```text
+GitHub push/PR → Actions (test, lint, schema, OpenAPI, coverage)
+Main push     → build/push GHCR SHA tags
+              → OIDC as ndjandjgava-ieu2024-github
+              → update Container Apps + $web static files
+              → poll /health
+```
 
-## Azure resources (provisioned)
+## Azure resources
 
 | Resource | Name |
 |---|---|
@@ -48,20 +83,25 @@ uses one SQL Server container with two databases created by `db/init.sql`.
 | Databases | `ndjandjgava-ieu2024-habits-db`, `ndjandjgava-ieu2024-insights-db` |
 | Container Apps env | `ndjandjgava-ieu2024-env` |
 | Container Apps | `ndjandjgava-ieu2024-habits`, `ndjandjgava-ieu2024-insights` |
-| Static website | `https://ndjandjgavaieu2024ui.z50.web.core.windows.net/` |
+| Storage / public URL | `ndjandjgavaieu2024ui` / `https://ndjandjgavaieu2024ui.z50.web.core.windows.net/` |
 | OIDC identity | `ndjandjgava-ieu2024-github` |
+
+## Databases (per migrations)
+
+- Habits: `habits`, `checkins`, `habit_templates`, `schema_migrations` (002 adds/backfills `color`).
+- Insights: `milestones`, `schema_migrations`. Cross-seam `habit_id` is logical only.
 
 ## Still required before tagging `submission`
 
-1. Merge to `main`, make GHCR packages public, set `AZURE_DEPLOY_ENABLED=true`, redeploy.
-2. Record live UI/API URLs, workflow run link, and `/health` JSON with commit SHA.
-3. Capture migration before/after evidence if the rubric requires it (001-only → data → 002).
-4. Grant the professor Reader on `rg-nikita` once their Object ID is known.
-5. If the course-provided `system.schema.json` differs from the repository copy, replace and re-validate before the tagged commit.
+1. Partial-failure screenshot (`docker compose stop habits` or Azure equivalent).
+2. Staged Azure migration before/after evidence for 002, if full §4 credit is required.
+3. Professor Reader on `rg-nikita`.
+4. Confirm ADR 6–10 commit dates span three calendar days; add tiny ADR commits on later days if needed.
+5. Tag `submission` on the final main SHA and submit that SHA + repo URL + live URL.
 
 ## AI disclosure
 
-AI assistance (Cursor) was used for Azure CLI guidance, deployment workflow/runbook
-text, documentation updates, and troubleshooting Docker Desktop disk relocation.
-Commands that change Azure were run by the student in local PowerShell. Secrets
+AI assistance (Cursor) was used for Azure CLI guidance, workflow/runbook text,
+documentation updates, Docker Desktop recovery, and deploy troubleshooting.
+Azure-changing commands and git commit/push were run by the student. Secrets
 were never pasted into chat. Details are in `AI_USAGE.md`.
