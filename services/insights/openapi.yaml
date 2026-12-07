@@ -7,9 +7,17 @@ paths:
     get:
       responses:
         "200":
-          description: Healthy
+          description: Service and database are healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
         "503":
           description: Database unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /insights/{habit_id}/weekly:
     get:
       parameters:
@@ -20,26 +28,23 @@ paths:
             type: integer
       responses:
         "200":
-          description: Weekly statistics
+          description: Seven-day schedule-aware statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeeklyStats"
         "404":
           description: Habit not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           description: Habits service unavailable
-  /insights/{habit_id}/milestones:
-    get:
-      parameters:
-        - name: habit_id
-          in: path
-          required: true
-          schema:
-            type: integer
-      responses:
-        "200":
-          description: Milestones
-        "404":
-          description: Habit not found
-        "503":
-          description: Habits service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /insights/{habit_id}/summary:
     get:
       parameters:
@@ -50,8 +55,118 @@ paths:
             type: integer
       responses:
         "200":
-          description: Habit summary
+          description: Streak, best weekday and milestones
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Summary"
         "404":
           description: Habit not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           description: Habits service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /insights/{habit_id}/milestones:
+    get:
+      parameters:
+        - name: habit_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Recorded milestones
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [milestones]
+                properties:
+                  milestones:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Milestone"
+        "404":
+          description: Habit not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Habits service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    Health:
+      type: object
+      required: [status, db, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        db:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+    WeeklyStats:
+      type: object
+      required: [habit_id, window_days, scheduled_days, completed, rate]
+      properties:
+        habit_id:
+          type: integer
+        window_days:
+          type: integer
+          enum: [7]
+        scheduled_days:
+          type: integer
+        completed:
+          type: integer
+        rate:
+          type: number
+          minimum: 0
+          maximum: 1
+    Summary:
+      type: object
+      required: [habit_id, streak, best_weekday, milestones]
+      properties:
+        habit_id:
+          type: integer
+        streak:
+          type: integer
+        best_weekday:
+          type: string
+          nullable: true
+        milestones:
+          type: array
+          items:
+            $ref: "#/components/schemas/Milestone"
+    Milestone:
+      type: object
+      required: [id, habit_id, kind, achieved_on]
+      properties:
+        id:
+          type: integer
+        habit_id:
+          type: integer
+        kind:
+          type: string
+        achieved_on:
+          type: string
+          format: date

@@ -5,34 +5,83 @@ import os
 import time
 from datetime import date, timedelta
 from pathlib import Path
+from typing import TypedDict, TypeGuard
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import urlopen
 
 import pymssql
 from flask import Flask, Response, g, jsonify, request
-from stats import best_weekday, completion_rate, milestone_kinds, scheduled_day_count
+
+from insights.stats import best_weekday, completion_rate, milestone_kinds, scheduled_day_count
+
+
+class HabitsPublicData(TypedDict):
+    """Data returned by the habits service seam."""
+
+    habit_id: int
+    exists: bool
+    scheduled_weekdays: list[int]
+    checkin_dates: list[str]
+    streak: int
+
+
+def is_habits_public_data(value: object) -> TypeGuard[HabitsPublicData]:
+    """Check that the habits response contains the fields insights uses."""
+    if not isinstance(value, dict):
+        return False
+    weekdays = value.get("scheduled_weekdays")
+    checkin_dates = value.get("checkin_dates")
+    return (
+        isinstance(value.get("habit_id"), int)
+        and not isinstance(value.get("habit_id"), bool)
+        and value.get("exists") is True
+        and isinstance(weekdays, list)
+        and all(isinstance(day, int) and not isinstance(day, bool) for day in weekdays)
+        and isinstance(checkin_dates, list)
+        and all(isinstance(checked_on, str) for checked_on in checkin_dates)
+        and isinstance(value.get("streak"), int)
+        and not isinstance(value.get("streak"), bool)
+    )
 
 
 def connect_database() -> pymssql.Connection:
     """Open the insights SQL Server connection."""
     parsed = urlparse(os.environ["DATABASE_URL"])
     query = parse_qs(parsed.query)
+    server = parsed.hostname
+    username = parsed.username
+    encryption = query.get("encrypt", ["true"])[0].lower()
+    if server and server.endswith(".database.windows.net") and username:
+        username = f"{username}@{server.split('.')[0]}"
     return pymssql.connect(
-        server=parsed.hostname,
+        server=server,
         port=parsed.port or 1433,
-        user=parsed.username,
-        password=parsed.password,
+        user=username,
+        password=unquote(parsed.password or ""),
         database=parsed.path.lstrip("/"),
         login_timeout=int(query.get("login_timeout", ["5"])[0]),
+        encryption="off" if encryption == "false" else "require",
     )
 
 
 def get_database() -> pymssql.Connection:
     """Get the request database connection."""
     if "database" not in g:
-        g.database = connect_database()
+        g.database = connect_database_with_retry()
     return g.database
+
+
+def connect_database_with_retry() -> pymssql.Connection:
+    """Retry database connection while a serverless database resumes."""
+    for attempt in range(12):
+        try:
+            return connect_database()
+        except pymssql.Error:
+            if attempt == 11:
+                raise
+            time.sleep(5)
+    raise RuntimeError("Database connection retries ended unexpectedly")
 
 
 def close_database(_error: BaseException | None = None) -> None:
@@ -83,8 +132,7 @@ def run_migrations() -> None:
             database.commit()
     finally:
         cursor.execute(
-            "EXEC sp_releaseapplock "
-            "@Resource = 'insights-migrations', @LockOwner = 'Session';"
+            "EXEC sp_releaseapplock " "@Resource = 'insights-migrations', @LockOwner = 'Session';"
         )
         database.commit()
         database.close()
@@ -102,7 +150,7 @@ def retry_migrations() -> None:
             time.sleep(5)
 
 
-def call_habits(habit_id: int) -> tuple[dict[str, object] | None, int]:
+def call_habits(habit_id: int) -> tuple[HabitsPublicData | None, int]:
     """Call the habits service with a timeout."""
     base_url = os.environ["HABITS_URL"].rstrip("/")
     if urlparse(base_url).scheme not in ("http", "https"):
@@ -114,13 +162,16 @@ def call_habits(habit_id: int) -> tuple[dict[str, object] | None, int]:
             timeout=timeout,
         ) as response:
             if response.status == 200:
-                return json.loads(response.read().decode("utf-8")), 200
+                data = json.loads(response.read().decode("utf-8"))
+                if is_habits_public_data(data):
+                    return data, 200
+                return None, 503
             return None, response.status
     except HTTPError as error:
         if error.code == 404:
             return None, 404
         return None, 503
-    except (URLError, TimeoutError, OSError):
+    except (URLError, TimeoutError, OSError, json.JSONDecodeError):
         return None, 503
 
 

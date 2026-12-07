@@ -4,11 +4,14 @@ import os
 import time
 from datetime import date, datetime
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import pymssql
 from flask import Flask, Response, g, jsonify, request
-from schedule import due_reminders, parse_schedule
+
+from habits.schedule import current_scheduled_streak, due_reminders, parse_schedule
+
+HABIT_COLORS = ("blue", "green", "teal", "purple", "orange", "red", "yellow", "gray")
 
 
 def parse_database_url(database_url: str) -> dict[str, object]:
@@ -17,13 +20,19 @@ def parse_database_url(database_url: str) -> dict[str, object]:
     if parsed.scheme not in ("mssql", "sqlserver"):
         raise RuntimeError("DATABASE_URL must use mssql://")
     query = parse_qs(parsed.query)
+    server = parsed.hostname
+    username = parsed.username
+    encryption = query.get("encrypt", ["true"])[0].lower()
+    if server and server.endswith(".database.windows.net") and username:
+        username = f"{username}@{server.split('.')[0]}"
     return {
-        "server": parsed.hostname,
+        "server": server,
         "port": parsed.port or 1433,
-        "user": parsed.username,
-        "password": parsed.password,
+        "user": username,
+        "password": unquote(parsed.password or ""),
         "database": parsed.path.lstrip("/"),
         "login_timeout": int(query.get("login_timeout", ["5"])[0]),
+        "encryption": "off" if encryption == "false" else "require",
     }
 
 
@@ -33,10 +42,22 @@ def connect_database() -> pymssql.Connection:
     return pymssql.connect(**settings)
 
 
+def connect_database_with_retry() -> pymssql.Connection:
+    """Retry database connection while a serverless database resumes."""
+    for attempt in range(12):
+        try:
+            return connect_database()
+        except pymssql.Error:
+            if attempt == 11:
+                raise
+            time.sleep(5)
+    raise RuntimeError("Database connection retries ended unexpectedly")
+
+
 def get_database() -> pymssql.Connection:
     """Get the request database connection."""
     if "database" not in g:
-        g.database = connect_database()
+        g.database = connect_database_with_retry()
     return g.database
 
 
@@ -89,8 +110,7 @@ def run_migrations() -> None:
             database.commit()
     finally:
         cursor.execute(
-            "EXEC sp_releaseapplock "
-            "@Resource = 'habit-migrations', @LockOwner = 'Session';"
+            "EXEC sp_releaseapplock " "@Resource = 'habit-migrations', @LockOwner = 'Session';"
         )
         database.commit()
         database.close()
@@ -128,7 +148,7 @@ def create_app() -> Flask:
         if origin:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Access-Control-Allow-Headers"] = "Content-Type"
-            response.headers["Access-Control-Allow-Methods"] = "GET,POST,DELETE,OPTIONS"
+            response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
         return response
 
     @app.get("/health")
@@ -157,7 +177,7 @@ def create_app() -> Flask:
         """List habits."""
         cursor = get_database().cursor(as_dict=True)
         cursor.execute(
-            "SELECT id, name, cadence, days_of_week, time_of_day, "
+            "SELECT id, name, cadence, color, days_of_week, time_of_day, "
             "alert_type, alert_offset_minutes FROM habits ORDER BY id"
         )
         result = []
@@ -174,7 +194,12 @@ def create_app() -> Flask:
             return jsonify(error="request body must be a JSON object"), 400
         schedule = parse_schedule(data)
         name = data.get("name")
-        if not isinstance(name, str) or not name.strip() or schedule is None:
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name.strip()) > 200
+            or schedule is None
+        ):
             return jsonify(error="invalid name or schedule"), 400
         cadence = "daily" if len(schedule["days_of_week"]) == 7 else "weekly"
         database = get_database()
@@ -198,8 +223,66 @@ def create_app() -> Flask:
             ),
         )
         row = cursor.fetchone()
+        color = HABIT_COLORS[row["id"] % len(HABIT_COLORS)]
+        cursor.execute("UPDATE habits SET color = %s WHERE id = %s", (color, row["id"]))
         database.commit()
-        return jsonify(id=row["id"], name=name.strip(), cadence=cadence, **schedule), 201
+        return (
+            jsonify(id=row["id"], name=name.strip(), cadence=cadence, color=color, **schedule),
+            201,
+        )
+
+    @app.put("/habits/<int:habit_id>")
+    def update_habit(habit_id: int) -> tuple[Response, int]:
+        """Replace a habit's name and schedule."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error="request body must be a JSON object"), 400
+        name = data.get("name")
+        schedule = parse_schedule(data)
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name.strip()) > 200
+            or schedule is None
+        ):
+            return jsonify(error="invalid name or schedule"), 400
+
+        cadence = "daily" if len(schedule["days_of_week"]) == 7 else "weekly"
+        database = get_database()
+        cursor = database.cursor(as_dict=True)
+        cursor.execute(
+            """
+            UPDATE habits
+            SET name = %s, cadence = %s, days_of_week = %s, time_of_day = %s,
+                alert_type = %s, alert_offset_minutes = %s
+            OUTPUT INSERTED.id, INSERTED.color
+            WHERE id = %s
+            """,
+            (
+                name.strip(),
+                cadence,
+                ",".join(str(day) for day in schedule["days_of_week"]),
+                schedule["time_of_day"],
+                schedule["alert_type"],
+                schedule["alert_offset_minutes"],
+                habit_id,
+            ),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            database.rollback()
+            return jsonify(error="habit not found"), 404
+        database.commit()
+        return (
+            jsonify(
+                id=habit_id,
+                name=name.strip(),
+                cadence=cadence,
+                color=row["color"],
+                **schedule,
+            ),
+            200,
+        )
 
     @app.delete("/habits/<int:habit_id>")
     def delete_habit(habit_id: int) -> tuple[Response, int]:
@@ -211,7 +294,7 @@ def create_app() -> Flask:
         database.commit()
         if deleted == 0:
             return jsonify(error="habit not found"), 404
-        return "", 204
+        return Response(status=204), 204
 
     @app.post("/habits/<int:habit_id>/checkins")
     def check_in(habit_id: int) -> tuple[Response, int]:
@@ -280,8 +363,18 @@ def create_app() -> Flask:
             ),
         )
         row = cursor.fetchone()
+        color = HABIT_COLORS[row["id"] % len(HABIT_COLORS)]
+        cursor.execute("UPDATE habits SET color = %s WHERE id = %s", (color, row["id"]))
         get_database().commit()
-        return jsonify(id=row["id"], name=template["name"], cadence=template["cadence"]), 201
+        return (
+            jsonify(
+                id=row["id"],
+                name=template["name"],
+                cadence=template["cadence"],
+                color=color,
+            ),
+            201,
+        )
 
     @app.get("/habits/<int:habit_id>/public")
     def public_summary(habit_id: int) -> tuple[Response, int]:
@@ -302,8 +395,6 @@ def create_app() -> Flask:
         checkins = [row["checked_on"] for row in cursor.fetchall()]
         checked_dates = [date.fromisoformat(value) for value in checkins]
         today = date.today()
-        from schedule import current_scheduled_streak
-
         streak = current_scheduled_streak(checked_dates, days, today)
         return jsonify(
             habit_id=habit_id,
@@ -314,8 +405,19 @@ def create_app() -> Flask:
         ), 200
 
     @app.get("/habits/reminders")
-    def reminders() -> Response:
-        """Return due reminders for the open UI."""
+    def reminders() -> Response | tuple[Response, int]:
+        """Return due reminders using an optional browser-local time."""
+        now_value = request.args.get("now")
+        if now_value is None:
+            now = datetime.now()
+        else:
+            try:
+                now = datetime.fromisoformat(now_value)
+            except ValueError:
+                return jsonify(error="now must be local YYYY-MM-DDTHH:MM"), 400
+            if now.tzinfo is not None or now.isoformat(timespec="minutes") != now_value:
+                return jsonify(error="now must be local YYYY-MM-DDTHH:MM"), 400
+
         cursor = get_database().cursor(as_dict=True)
         cursor.execute(
             "SELECT id, name, days_of_week, time_of_day, " "alert_offset_minutes FROM habits"
@@ -329,7 +431,7 @@ def create_app() -> Flask:
             )
             habit["checkin_dates"] = [row["checked_on"] for row in cursor.fetchall()]
             habits.append(habit)
-        return jsonify(due_reminders(habits, datetime.now()))
+        return jsonify(due_reminders(habits, now))
 
     return app
 

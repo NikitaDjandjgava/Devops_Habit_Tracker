@@ -13,3 +13,6 @@ SET color = CASE (id % 8)
 END;
 
 ALTER TABLE habits ALTER COLUMN color NVARCHAR(20) NOT NULL;
+
+ALTER TABLE habits
+ADD CONSTRAINT df_habits_color DEFAULT N'blue' FOR color;
