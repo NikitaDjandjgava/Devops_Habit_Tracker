@@ -66,20 +66,26 @@ def test_parse_schedule_supports_defaults_and_valid_alert_modes() -> None:
         "alert_offset_minutes": 0,
     }
     assert parse_schedule({"cadence": "weekly"})["alert_offset_minutes"] == 0
-    assert parse_schedule(
-        {
-            "days_of_week": [1],
-            "alert_type": "15_before",
-        }
-    )["alert_offset_minutes"] == 15
-    assert parse_schedule(
-        {
-            "days_of_week": [1],
-            "alert_type": "custom",
-            "alert_amount": 30,
-            "alert_unit": "minutes",
-        }
-    )["alert_offset_minutes"] == 30
+    assert (
+        parse_schedule(
+            {
+                "days_of_week": [1],
+                "alert_type": "15_before",
+            }
+        )["alert_offset_minutes"]
+        == 15
+    )
+    assert (
+        parse_schedule(
+            {
+                "days_of_week": [1],
+                "alert_type": "custom",
+                "alert_amount": 30,
+                "alert_unit": "minutes",
+            }
+        )["alert_offset_minutes"]
+        == 30
+    )
 
 
 def test_parse_schedule_rejects_invalid_defaults_times_and_alerts() -> None:
@@ -90,25 +96,31 @@ def test_parse_schedule_rejects_invalid_defaults_times_and_alerts() -> None:
     assert parse_schedule({"days_of_week": [1], "time_of_day": "25:00"}) is None
     assert parse_schedule({"days_of_week": [1], "time_of_day": "9:00"}) is None
     assert parse_schedule({"days_of_week": [1], "time_of_day": "09:00:00"}) is None
-    assert parse_schedule(
-        {"days_of_week": [1], "alert_type": "custom", "alert_amount": True}
-    ) is None
-    assert parse_schedule(
-        {
-            "days_of_week": [1],
-            "alert_type": "custom",
-            "alert_amount": 1500,
-            "alert_unit": "minutes",
-        }
-    ) is None
-    assert parse_schedule(
-        {
-            "days_of_week": [1],
-            "alert_type": "custom",
-            "alert_amount": 25,
-            "alert_unit": "hours",
-        }
-    ) is None
+    assert (
+        parse_schedule({"days_of_week": [1], "alert_type": "custom", "alert_amount": True}) is None
+    )
+    assert (
+        parse_schedule(
+            {
+                "days_of_week": [1],
+                "alert_type": "custom",
+                "alert_amount": 1500,
+                "alert_unit": "minutes",
+            }
+        )
+        is None
+    )
+    assert (
+        parse_schedule(
+            {
+                "days_of_week": [1],
+                "alert_type": "custom",
+                "alert_amount": 25,
+                "alert_unit": "hours",
+            }
+        )
+        is None
+    )
     assert parse_schedule({"days_of_week": [1], "alert_type": "email"}) is None
 
 

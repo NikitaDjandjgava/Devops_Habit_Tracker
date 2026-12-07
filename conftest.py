@@ -22,15 +22,7 @@ def install_pymssql_stub() -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def service_import_setup() -> None:
-    """Expose copied Docker modules under their runtime names."""
+    """Provide the database driver stub for unit tests without pymssql."""
     install_pymssql_stub()
-    root = Path(__file__).parent.parent
+    root = Path(__file__).parent
     sys.path.insert(0, str(root))
-
-    import habits.schedule as schedule_module
-
-    sys.modules["schedule"] = schedule_module
-
-    import insights.stats as stats_module
-
-    sys.modules["stats"] = stats_module
