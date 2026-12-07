@@ -38,7 +38,7 @@ Database passwords and Azure credentials must stay outside source control.
 
 The test suite covers pure schedule and insight logic plus the service boundaries:
 
-    .\.venv\Scripts\python.exe -m pytest --cov=habits.schedule --cov=insights.stats --cov-report=term-missing --cov-fail-under=70
+    .\.venv\Scripts\python.exe -m pytest --cov --cov-report=term-missing --cov-fail-under=70
 
 Lint and format checks:
 
@@ -56,3 +56,29 @@ starts and network failures.
 Each service runs migrations from its own `migrations` directory at startup.
 Applied migrations are recorded in `schema_migrations`, and migrations run once
 before Gunicorn starts accepting requests.
+
+The static browser UI uses the original dashboard design with responsive
+desktop and mobile layouts. It supports creating and editing a habit's
+weekdays, time, and reminder; check-ins and deletion; template-based form
+prefill; insights; a schedule timeline; and a month calendar that marks
+completed habits.
+
+## Azure deployment
+
+The CLI setup, required GitHub Actions secrets, deployment gate, and post-deploy
+checks are documented in [docs/AZURE_DEPLOYMENT.md](docs/AZURE_DEPLOYMENT.md).
+
+## Live deployment
+
+Static website endpoint (provisioned; UI files are published by the main-branch
+deploy job after `AZURE_DEPLOY_ENABLED=true`):
+
+- Static UI: https://ndjandjgavaieu2024ui.z50.web.core.windows.net/
+- Habits API: pending first successful CD run
+- Insights API: pending first successful CD run
+
+After CD succeeds, replace the API lines with the Container Apps HTTPS URLs from
+the workflow summary and confirm both `/health` endpoints return 200.
+
+The current implementation status and outstanding evidence are tracked in
+[REPORT.md](REPORT.md). Design decisions are in [ADR.md](ADR.md).
