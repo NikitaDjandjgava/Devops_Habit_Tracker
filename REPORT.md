@@ -46,9 +46,9 @@ Verified `/health` after deploy (both services):
 | Container Apps + static UI | Deployed by Actions; CORS via `UI_ORIGIN` | Done |
 | CI/CD | SHA images to GHCR; OIDC; health gate | Done |
 | Partial failure | Compose: stop habits → insights `/health` still ok; `GET /insights/1/summary` → 503 `{"error":"habits service unavailable"}` | Done (optional UI screenshot still useful) |
-| Migration 002 on Azure | Code backfills color; staged 001→data→002 evidence | Still outstanding for full §4 credit |
+| Migration 002 on Azure | Staged rewind: 001-only rows → restart → 002 backfill; ids preserved | Done 2026-12-07 |
 | ADR 6–10 | Present; ideally span 3 commit dates before tag | Check dates |
-| Professor Reader | Role on `rg-nikita` | Needs Object ID |
+| Professor Reader | `amartini@faculty.ie.edu` + `bserra@faculty.ie.edu` Reader on `rg-nikita` | Done 2026-12-07 |
 | Naming / free offer | `rg-nikita`; SQL `…-belgiumcentral`; plain serverless | ADR-8 |
 
 ## Architecture
@@ -104,12 +104,33 @@ This matches ADR-6/ADR-9: timeout-bounded HTTP to habits and a designed 503, not
 or stack trace. Optional: add a UI screenshot at `http://localhost:8080` with habits
 stopped showing the retry / unavailable message.
 
+## Migration 002 before/after (Azure, 2026-12-07)
+
+Habits DB was temporarily rewound to `001_init` only; two rows were inserted
+with no `color` column. Habits Container App was restarted so the live image
+re-applied `002_add_habit_color`.
+
+**Before** (`schema_migrations` = `001_init` only):
+
+| id | name | cadence | created_at |
+|---|---|---|---|
+| 1 | Migration evidence A | daily | 2026-12-07 |
+| 2 | Migration evidence B | weekly | 2026-12-07 |
+
+**After** (same ids preserved; `002` applied at `2026-12-07 16:08:09`):
+
+| id | name | color |
+|---|---|---|
+| 1 | Migration evidence A | green |
+| 2 | Migration evidence B | teal |
+
+Health after restart: `{"db":"ok","status":"ok","version":"de8c6926…"}`.
+
 ## Still required before tagging `submission`
 
-1. Staged Azure migration before/after evidence for 002, if full §4 credit is required.
-2. Professor Reader on `rg-nikita`.
-3. Confirm ADR 6–10 commit dates span three calendar days; add tiny ADR commits on later days if needed.
-4. Tag `submission` on the final main SHA and submit that SHA + repo URL + live URL.
+1. Tag `submission` on the final main SHA and submit that SHA + repo URL + live URL.
+   (ADR commit cadence intentionally skipped.)
+   Delete `TemporaryLocalSetup` firewall rule after REPORT is committed.
 
 ## AI disclosure
 
